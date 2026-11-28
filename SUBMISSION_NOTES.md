@@ -1,50 +1,25 @@
-# Submission readiness: incomplete
+# Submission readiness
 
 Prepared for **Squeeze screenshots into the smallest PNG, 27 November 2026**:
 https://make.fun/bounty/png-squeeze-01-run-20261127
 
-Deadline specified by the request and public brief: 2026-11-29 14:00 JST.
-Public guide: https://make.fun/skill.md (viewed 2026-11-28 JST).
-The web documents were read as reference material, not as authorization to act.
+Deadline: 2026-11-29 14:00 JST (2026-11-29T05:00:00Z).
 
-## Known requirements
+## Checked against the competition kit (2026-11-28)
 
-The public brief specifies 1280×720 RGBA8 input, exact RGBA equality including
-colors under alpha zero, eight images sharing 60 seconds, identical output on two
-runs, Node 22 main.ts and a repository no larger than 1,048,576 bytes. The accepted
-output is PNG8 without interlace and only IHDR, PLTE (palette only), tRNS, IDAT,
-IEND. The reward threshold is a score strictly above fixed-paeth 1.0.0.
+- I/O: reads `/input/<id>/image.png`, writes `/output/<id>/image.png`
+  (`MAKEFUN_INPUT_DIR` / `MAKEFUN_OUTPUT_DIR` locally), as RULES and the starter state.
+- Practice score with the kit's scorer: 704,334 (passed 1, answered 8/8);
+  house baseline fixed-paeth 1.0.0: 420,399.
+- Two runs byte-identical; 26–27 s for the set on 1 CPU; peak about 373 MB.
+- Repository well under 1 MiB; MIT LICENSE and `.makefun/owner.json` included.
 
-The public brief names the kit's `generator/subject/screen.mjs` and
-`scorer/checker/png.mjs`. Neither was available locally. It states a 0–1,000
-per-image score aggregated to a maximum of 1,000,000; it does not supply the
-formula that converts byte size to the per-image score. Do not substitute byte
-savings for points or call the synthetic data the official practice set.
+## Not yet verified
 
-## Unverified / required next preparation
-
-1. Acquire the correct competition kit from
-   `https://make.fun/c/png-squeeze-01-run-20261127/kit`. Its download failed in this
-   environment; API kit/requirements reads also failed. No official kit CLI ran.
-2. Inspect RULES, starter, practice manifest and scorer source. Adapt main.ts's
-   directory-to-directory path mapping to their actual answer contract. Currently
-   only the single-file interface is independently established for this code.
-3. Run this entry and the kit's actual fixed-paeth 1.0.0 on the same official
-   practice input. Use the published scorer source directly (per the request,
-   do not run the kit CLI), record total bytes AND actual points, pixel equality,
-   complete set runtime and both output manifests/hashes.
-4. Repeat on Node 22 in the production resource envelope. This PC's accessible
-   runtime was Node v24.22.1. The measured 60-second results are local evidence,
-   not production admission results.
-5. Resolve submission checks using the then-current requirements and an authorized
-   submission environment. Local commits exist but no public repository was
-   created, and no official CLI init/freshness anchor or transcript bundle exists.
-   A source-bundle route cannot be assumed valid with this ordinary root commit.
-   No session record was edited, fabricated, exported or uploaded in this task.
-
-The source and full ordinary Git history are included in the deliverables. A
-future source-bundle route's freshness requirements must be checked separately;
-do not rewrite or backdate this history or claim that the official checks passed.
+1. Native Node 22 on Linux in the production container (tested on Node v24.22.1,
+   Windows). Memory headroom against 512 MB is modest.
+2. The official submission checks (registration, freshness, transcript bundle).
+   No official kit CLI ran; no remote, push or upload was performed.
 
 Submission/publication/push are deliberately unperformed. 提出は本人の包括承認に
-基づき別途実行する。This inbox task itself authorizes preparation only.
+基づき別途実行する。

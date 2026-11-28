@@ -1,8 +1,9 @@
 # Screenshot PNG squeeze — local preparation
 
 Offline, dependency-free lossless PNG encoder, targeting Node 22. This is a
-prepared local repository, not a submitted entry. **The task's finish condition
-has NOT been met:** the official kit/practice set and house score were unavailable.
+prepared local repository, not a submitted entry. On the official practice set it
+scores 704,334 against 420,399 for the house baseline fixed-paeth 1.0.0 (see
+"Official practice set" below).
 
 ```
 node main.ts input.png output.png
@@ -11,9 +12,8 @@ node main.ts input-directory output-directory
 
 With no arguments, reads `MAKEFUN_INPUT_DIR` (default `/input`) and writes
 `MAKEFUN_OUTPUT_DIR` (default `/output`). Directory mode preserves relative PNG
-paths. This path mapping is **provisional** until checked against this competition's
-kit. These environment variables are present in the generic program/v1 harness
-from a different local make.fun kit, not proof of this competition's file names.
+paths, so `/input/<id>/image.png` becomes `/output/<id>/image.png`, the layout the
+competition kit's RULES and starter specify (same environment variables).
 
 ## Compression
 
@@ -36,6 +36,28 @@ Only Node standard-library code runs; nothing is downloaded or installed.
 The original RGBA fixed-Paeth level-9 candidate is always retained, so this code
 cannot produce a larger PNG than the explicitly defined **local proxy** below.
 This statement does not establish anything about the official house program.
+
+## Official practice set
+
+Measured 2026-11-28 with the kit's practice/input, its scorer
+(`program/scorer/score.ts`, run directly, not via the kit CLI) and its
+`baselines/fixed-paeth/main.ts`. Windows x64, Node v24.22.1, process pinned to 1 CPU.
+
+| Instance | fixed-paeth 1.0.0 bytes | This entry bytes | This entry points ×1000 |
+| --- | ---: | ---: | ---: |
+| i001 flat | 25,099 | 12,496 | 718,370 |
+| i002 rich | 59,994 | 51,060 | 715,128 |
+| i003 alpha | 107,297 | 106,756 | 673,686 |
+| i004 grey | 159,860 | 107,125 | 687,149 |
+| i005 flat | 30,157 | 16,820 | 732,681 |
+| i006 rich | 203,550 | 178,356 | 691,631 |
+| i007 alpha | 78,176 | 60,890 | 701,871 |
+| i008 grey | 44,018 | 24,897 | 714,158 |
+| Total | 708,151 | 558,400 | score 704,334 |
+
+House baseline score: 420,399. All 8 answered and exact (passed=1). Two runs
+produced identical bytes; set wall time 26.05 s / 27.44 s on 1 CPU, peak working
+set about 373 MB. Native Node 22 on Linux was not tested.
 
 ## Local verification
 
@@ -88,9 +110,7 @@ deterministic output, and rejection of bad CRCs/truncated input.
 
 ## Before any future submission
 
-Read [SUBMISSION_NOTES.md](SUBMISSION_NOTES.md). Obtain the official kit, inspect
-the exact input/output mapping and scorer, then measure the official practice set
-and fixed-paeth 1.0.0. The public scale is not enough to derive the per-image score.
+Read [SUBMISSION_NOTES.md](SUBMISSION_NOTES.md).
 No official CLI, session bundling, login, registration, upload, public repository,
 GitHub operation or push was performed. This repo has no remote or freshness anchor.
 
