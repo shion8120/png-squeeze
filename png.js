@@ -1,0 +1,114 @@
+'use strict';
+const { inflateSync, deflateSync } = require('node:zlib');
+
+const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const crcTable = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  crcTable[n] = c >>> 0;
+}
+function crc32(data) {
+  let c = 0xffffffff;
+  for (const x of data) c = crcTable[(c ^ x) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data = Buffer.alloc(0)) {
+  const out = Buffer.alloc(data.length + 12);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 4, 'ascii');
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, -4)), out.length - 4);
+  return out;
+}
+function paeth(a, b, c) {
+  const p = a + b - c, da = Math.abs(p - a), db = Math.abs(p - b), dc = Math.abs(p - c);
+  return da <= db && da <= dc ? a : db <= dc ? b : c;
+}
+function channels(type) { return ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 })[type]; }
+
+// No premultiplication: even the RGB of alpha-zero pixels is preserved.
+function decode(bytes) {
+  if (!bytes.subarray(0, 8).equals(signature)) throw Error('Not a PNG');
+  let w, h, type, bpp, palette, transparency, ended = false;
+  const idat = [];
+  for (let p = 8; p < bytes.length;) {
+    if (p + 12 > bytes.length) throw Error('Truncated PNG chunk');
+    const len = bytes.readUInt32BE(p), end = p + 12 + len;
+    if (end > bytes.length) throw Error('Truncated PNG data');
+    const name = bytes.toString('ascii', p + 4, p + 8), data = bytes.subarray(p + 8, end - 4);
+    if (crc32(bytes.subarray(p + 4, end - 4)) !== bytes.readUInt32BE(end - 4)) throw Error('Bad CRC');
+    if (name === 'IHDR') {
+      if (w !== undefined || p !== 8 || len !== 13) throw Error('Invalid IHDR');
+      w = data.readUInt32BE(0); h = data.readUInt32BE(4); type = data[9]; bpp = channels(type);
+      if (!w || !h || w * h > 16777216 || data[8] !== 8 || !bpp || data[10] || data[11] || data[12]) throw Error('Unsupported PNG format');
+    } else if (name === 'PLTE') palette = Buffer.from(data);
+    else if (name === 'tRNS') transparency = Buffer.from(data);
+    else if (name === 'IDAT') idat.push(data);
+    else if (name === 'IEND') { if (len) throw Error('Invalid IEND'); ended = true; break; }
+    p = end;
+  }
+  if (!ended || !w || !idat.length) throw Error('Incomplete PNG');
+  const stride = w * bpp, size = h * (stride + 1);
+  const packed = inflateSync(Buffer.concat(idat), { maxOutputLength: size });
+  if (packed.length !== size) throw Error('Wrong scanline length');
+  const raw = Buffer.alloc(w * h * bpp);
+  for (let y = 0; y < h; y++) {
+    const start = y * stride, source = y * (stride + 1), f = packed[source];
+    if (f > 4) throw Error('Unknown filter');
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? raw[start + x - bpp] : 0, b = y ? raw[start + x - stride] : 0;
+      const c = y && x >= bpp ? raw[start + x - stride - bpp] : 0;
+      const pred = f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >>> 1 : paeth(a, b, c);
+      raw[start + x] = packed[source + 1 + x] + pred;
+    }
+  }
+  const rgba = Buffer.alloc(w * h * 4);
+  for (let i = 0, p = 0; i < rgba.length; i += 4, p += bpp) {
+    let r, g, b, a = 255;
+    if (type === 6) { r = raw[p]; g = raw[p + 1]; b = raw[p + 2]; a = raw[p + 3]; }
+    else if (type === 2) {
+      r = raw[p]; g = raw[p + 1]; b = raw[p + 2];
+      if (transparency && transparency.length === 6 && r === transparency.readUInt16BE(0) && g === transparency.readUInt16BE(2) && b === transparency.readUInt16BE(4)) a = 0;
+    } else if (type === 0 || type === 4) {
+      r = g = b = raw[p];
+      if (type === 4) a = raw[p + 1];
+      else if (transparency && transparency.length === 2 && r === transparency.readUInt16BE(0)) a = 0;
+    } else {
+      const n = raw[p];
+      if (!palette || n * 3 + 2 >= palette.length) throw Error('Invalid palette index');
+      r = palette[n * 3]; g = palette[n * 3 + 1]; b = palette[n * 3 + 2];
+      if (transparency && n < transparency.length) a = transparency[n];
+    }
+    rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+  }
+  return { w, h, rgba };
+}
+function filter(raw, w, h, bpp, method) {
+  const stride = w * bpp, out = Buffer.alloc(h * (stride + 1));
+  for (let y = 0; y < h; y++) {
+    const s = y * stride, d = y * (stride + 1);
+    out[d] = method;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? raw[s + x - bpp] : 0, b = y ? raw[s + x - stride] : 0;
+      const c = y && x >= bpp ? raw[s + x - stride - bpp] : 0;
+      const pred = method === 0 ? 0 : method === 1 ? a : method === 2 ? b : method === 3 ? (a + b) >>> 1 : paeth(a, b, c);
+      out[d + 1 + x] = raw[s + x] - pred;
+    }
+  }
+  return out;
+}
+function assemble(w, h, rep, compressed) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = rep.type;
+  const pieces = [signature, chunk('IHDR', ihdr)];
+  if (rep.palette) pieces.push(chunk('PLTE', rep.palette));
+  if (rep.trns) pieces.push(chunk('tRNS', rep.trns));
+  pieces.push(chunk('IDAT', compressed), chunk('IEND'));
+  return Buffer.concat(pieces);
+}
+function encode(image) {
+  const { w, h, rgba } = image;
+  return assemble(w, h, { type: 6 }, deflateSync(filter(rgba, w, h, 4, 4), { level: 9 }));
+}
+module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth };
