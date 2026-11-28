@@ -43,4 +43,17 @@ function screenshot(k) {
   }
   return { w, h, rgba };
 }
-module.exports = { screenshot };
+function stressImage(k) {
+  const w = 1280, h = 720, rgba = Buffer.alloc(w * h * 4), theme = k % 4;
+  let seed = 0x9e3779b9 ^ (k * 101);
+  function random() { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; }
+  const palette = Array.from({ length: 256 }, () => { const c = random(); return [c & 255, c >>> 8 & 255, c >>> 16 & 255, 255]; });
+  for (let p = 0; p < rgba.length; p += 4) {
+    const v = random();
+    if (theme === 0) rgba.set(palette[v & 255], p);
+    else if (theme === 3) rgba.set([v & 255, v & 255, v & 255, 255], p);
+    else rgba.set([v & 255, v >>> 8 & 255, v >>> 16 & 255, theme === 2 ? v >>> 24 : 255], p);
+  }
+  return { w, h, rgba };
+}
+module.exports = { screenshot, stressImage };

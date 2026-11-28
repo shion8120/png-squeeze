@@ -8,13 +8,13 @@ const { performance } = require('node:perf_hooks');
 const { deflateSync } = require('node:zlib');
 const { decode, encode, filter, assemble } = require('../png.js');
 const { checkPng } = require('./independent.js');
-const { screenshot } = require('./fixtures.js');
+const { screenshot, stressImage } = require('./fixtures.js');
 const sha = b => createHash('sha256').update(b).digest('hex');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '../../../work/synthetic'));
 fs.mkdirSync(path.join(root, 'input'), { recursive: true });
 const samples = [], rows = [];
 for (let k = 0; k < 8; k++) {
-  const image = screenshot(k), filename = `sample-${k}.png`;
+  const image = process.argv.includes('--stress') ? stressImage(k) : screenshot(k), filename = `sample-${k}.png`;
   const input = assemble(image.w, image.h, { type: 6 }, deflateSync(filter(image.rgba, image.w, image.h, 4, 0), { level: 0 }));
   fs.writeFileSync(path.join(root, 'input', filename), input);
   assert.deepEqual(decode(input).rgba, image.rgba);
@@ -39,7 +39,7 @@ for (let run = 1; run <= 2; run++) {
   }
 }
 const result = {
-  fixture_source: 'Self-generated synthetic data, NOT official practice set',
+  fixture_source: process.argv.includes('--stress') ? 'Self-generated incompressible stress data, NOT official practice set' : 'Self-generated synthetic data, NOT official practice set',
   local_proxy: 'RGBA8, fixed Paeth filter, Node zlib deflateSync level=9 defaults; NOT house fixed-paeth 1.0.0',
   runtime: process.version, zlib: process.versions.zlib, platform: process.platform, arch: process.arch,
   runs, rows,

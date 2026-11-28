@@ -111,6 +111,7 @@ function encode(image, diagnostics) {
   const { w, h, rgba } = image;
   let best = null, bestInfo;
   const shortlist = [];
+  const banks = new Map();
   const keep = (rep, packed, method, options) => {
     const compressed = deflateSync(packed, options);
     const bytes = assemble(w, h, rep, compressed);
@@ -121,6 +122,7 @@ function encode(image, diagnostics) {
   };
   for (const rep of representations(rgba)) {
     const bank = filterCandidates(rep.raw, w, h, channels(rep.type));
+    banks.set(rep, bank);
     // Keep the original fixed-Paeth level-9 result as a guaranteed local ceiling.
     keep(rep, bank[4].data, bank[4].name, { level: 9, memLevel: 8, strategy: 0 });
     const overhead = 57 + (rep.palette ? rep.palette.length + 12 : 0) + (rep.trns ? rep.trns.length + 12 : 0);
@@ -139,11 +141,36 @@ function encode(image, diagnostics) {
     ]) keep(rep, candidate.data, candidate.name, options);
   }
   // Compression level is a search parameter, not a monotone quality knob.
-  for (const { rep, candidate } of shortlist.slice(0, 1)) {
+  for (const { rep, candidate } of shortlist.slice(0, 4)) {
     for (const level of [7, 8]) keep(rep, candidate.data, candidate.name, { level, memLevel: 9, strategy: 0 });
+  }
+  const selectedReps = [...new Set(shortlist.map(item => item.rep))].slice(0, 2);
+  for (const rep of selectedReps) {
+    for (const rows of [4, 16]) {
+      const data = blockFilters(banks.get(rep), w * channels(rep.type) + 1, h, rows);
+      for (const strategy of [0, 1]) keep(rep, data, `blocks-${rows}`, { level: 9, memLevel: 9, strategy });
+    }
   }
   if (diagnostics) Object.assign(diagnostics, bestInfo);
   return best;
+}
+
+function blockFilters(bank, lineSize, h, rows) {
+  const out = Buffer.alloc(lineSize * h);
+  for (let row = 0; row < h; row += rows) {
+    const start = row * lineSize, end = Math.min(h, row + rows) * lineSize;
+    // Dictionary is used ONLY for the local estimate. The final PNG's single
+    // zlib stream never requests a dictionary, and is compressed from scratch.
+    const dictionary = start ? out.subarray(Math.max(0, start - 32768), start) : undefined;
+    let best, bestSize = Infinity;
+    for (const candidate of bank) {
+      const piece = candidate.data.subarray(start, end);
+      const size = deflateSync(piece, { level: 3, dictionary }).length;
+      if (size < bestSize) { bestSize = size; best = piece; }
+    }
+    best.copy(out, start);
+  }
+  return out;
 }
 
 function filterCandidates(raw, w, h, bpp) {
@@ -238,6 +265,8 @@ function representations(rgba) {
       ['first', colors],
       ['frequency', colors.slice().sort((a, b) => palette.get(b) - palette.get(a) || a - b)],
       ['rgb', colors.slice().sort((a, b) => a - b)],
+      ['luma', colors.slice().sort((a, b) => luminance(a) - luminance(b) || a - b)],
+      ['near', nearestOrder(colors, palette)],
     ];
     for (const [label, order] of orders) {
       const lookup = new Map(order.map((c, i) => [c, i]));
@@ -255,4 +284,21 @@ function representations(rgba) {
   }
   return reps;
 }
-module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth, representations, filterCandidates };
+
+function luminance(c) { return (c >>> 24) * 299 + ((c >>> 16) & 255) * 587 + ((c >>> 8) & 255) * 114; }
+function nearestOrder(colors, frequency) {
+  const pool = colors.slice().sort((a, b) => frequency.get(b) - frequency.get(a) || a - b);
+  const order = [pool.shift()];
+  while (pool.length) {
+    const previous = order[order.length - 1];
+    let best = 0, cost = Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const c = pool[i];
+      const distance = Math.abs((c >>> 24) - (previous >>> 24)) + Math.abs(((c >>> 16) & 255) - ((previous >>> 16) & 255)) + Math.abs(((c >>> 8) & 255) - ((previous >>> 8) & 255)) + Math.abs((c & 255) - (previous & 255));
+      if (distance < cost) { cost = distance; best = i; }
+    }
+    order.push(pool.splice(best, 1)[0]);
+  }
+  return order;
+}
+module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth, representations, filterCandidates, blockFilters };
