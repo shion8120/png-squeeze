@@ -25,10 +25,10 @@ for (let k = 0; k < 8; k++) {
 const runs = [];
 for (let run = 1; run <= 2; run++) {
   const outDir = path.join(root, `run-${run}`), started = performance.now();
-  const proc = spawnSync(process.execPath, [path.join(__dirname, '../main.ts'), path.join(root, 'input'), outDir], { timeout: 60000, encoding: 'utf8', windowsHide: true });
+  const proc = spawnSync(process.execPath, [path.join(__dirname, '../main.ts'), path.join(root, 'input'), outDir], { timeout: 60000, encoding: 'utf8', windowsHide: true, env: { ...process.env, PNG_SQUEEZE_REPORT: '1' } });
   const ms = performance.now() - started;
   assert.equal(proc.error, undefined, proc.error?.message); assert.equal(proc.status, 0, proc.stderr);
-  runs.push({ run, wall_ms: Math.round(ms), stdout: proc.stdout.trim() });
+  runs.push({ run, wall_ms: Math.round(ms), resource_usage: JSON.parse(proc.stderr.trim()), stdout: proc.stdout.trim() });
   for (const s of samples) {
     const png = fs.readFileSync(path.join(outDir, s.filename));
     const checked = checkPng(png);

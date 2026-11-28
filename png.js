@@ -107,14 +107,77 @@ function assemble(w, h, rep, compressed) {
   pieces.push(chunk('IDAT', compressed), chunk('IEND'));
   return Buffer.concat(pieces);
 }
-function encode(image) {
+function encode(image, diagnostics) {
   const { w, h, rgba } = image;
-  let best = null;
+  let best = null, bestInfo;
+  const shortlist = [];
+  const keep = (rep, packed, method, options) => {
+    const compressed = deflateSync(packed, options);
+    const bytes = assemble(w, h, rep, compressed);
+    if (best === null || bytes.length < best.length) {
+      best = bytes;
+      bestInfo = { representation: rep.label, filter: method, ...options, bytes: bytes.length };
+    }
+  };
   for (const rep of representations(rgba)) {
-    const bytes = assemble(w, h, rep, deflateSync(filter(rep.raw, w, h, channels(rep.type), 4), { level: 9 }));
-    if (best === null || bytes.length < best.length) best = bytes;
+    const bank = filterCandidates(rep.raw, w, h, channels(rep.type));
+    // Keep the original fixed-Paeth level-9 result as a guaranteed local ceiling.
+    keep(rep, bank[4].data, bank[4].name, { level: 9, memLevel: 8, strategy: 0 });
+    const overhead = 57 + (rep.palette ? rep.palette.length + 12 : 0) + (rep.trns ? rep.trns.length + 12 : 0);
+    for (const candidate of bank) {
+      const trial = deflateSync(candidate.data, { level: 3, memLevel: 8 });
+      shortlist.push({ rep, candidate, estimate: trial.length + overhead });
+    }
   }
+  // Fixed work, never a wall-clock cutoff: load cannot alter the selected bytes.
+  shortlist.sort((a, b) => a.estimate - b.estimate);
+  for (const { rep, candidate } of shortlist.slice(0, 4)) {
+    for (const options of [
+      { level: 9, memLevel: 8, strategy: 0 },
+      { level: 9, memLevel: 9, strategy: 0 },
+      { level: 9, memLevel: 9, strategy: 1 },
+    ]) keep(rep, candidate.data, candidate.name, options);
+  }
+  // Compression level is a search parameter, not a monotone quality knob.
+  for (const { rep, candidate } of shortlist.slice(0, 1)) {
+    for (const level of [7, 8]) keep(rep, candidate.data, candidate.name, { level, memLevel: 9, strategy: 0 });
+  }
+  if (diagnostics) Object.assign(diagnostics, bestInfo);
   return best;
+}
+
+function filterCandidates(raw, w, h, bpp) {
+  const stride = w * bpp, lineSize = stride + 1;
+  const fixed = [0, 1, 2, 3, 4].map(f => ({ name: `fixed-${f}`, data: filter(raw, w, h, bpp, f) }));
+  const kinds = ['sum', 'entropy', 'zeros'];
+  const selected = kinds.map(name => ({ name, data: Buffer.alloc(lineSize * h), previous: 0 }));
+  const nlog = new Float64Array(stride + 1);
+  for (let i = 1; i <= stride; i++) nlog[i] = i * Math.log2(i);
+  const hist = new Uint32Array(256);
+  for (let y = 0; y < h; y++) {
+    const scores = [];
+    for (let f = 0; f < 5; f++) {
+      hist.fill(0);
+      let sum = 0;
+      const data = fixed[f].data, begin = y * lineSize + 1;
+      for (let i = begin; i < begin + stride; i++) { const v = data[i]; sum += Math.min(v, 256 - v); hist[v]++; }
+      let entropy = nlog[stride];
+      for (let i = 0; i < 256; i++) entropy -= nlog[hist[i]];
+      scores.push([sum, entropy, stride - hist[0]]);
+    }
+    for (let mode = 0; mode < selected.length; mode++) {
+      const target = selected[mode];
+      let winner = target.previous, cost = scores[winner][mode];
+      for (let f = 0; f < 5; f++) {
+        // Tiny tie bias discourages gratuitous filter changes on identical rows.
+        const trial = scores[f][mode] + (f === target.previous ? 0 : mode === 1 ? 8 : 1);
+        if (trial < cost) { cost = trial; winner = f; }
+      }
+      fixed[winner].data.copy(target.data, y * lineSize, y * lineSize, (y + 1) * lineSize);
+      target.previous = winner;
+    }
+  }
+  return [...fixed, ...selected.map(({ name, data }) => ({ name, data }))];
 }
 
 function representations(rgba) {
@@ -192,4 +255,4 @@ function representations(rgba) {
   }
   return reps;
 }
-module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth, representations };
+module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth, representations, filterCandidates };

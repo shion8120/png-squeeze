@@ -29,5 +29,8 @@ function run() {
     fs.writeFileSync(output, encode(decode(fs.readFileSync(path.join(source, rel)))));
   }
 }
-if (require.main === module) run();
+if (require.main === module) {
+  run();
+  if (process.env.PNG_SQUEEZE_REPORT === '1') console.error(JSON.stringify({ max_rss_kib: process.resourceUsage().maxRSS, cpu_user_ms: process.cpuUsage().user / 1000, cpu_system_ms: process.cpuUsage().system / 1000 }));
+}
 module.exports = { run };
