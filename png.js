@@ -109,6 +109,87 @@ function assemble(w, h, rep, compressed) {
 }
 function encode(image) {
   const { w, h, rgba } = image;
-  return assemble(w, h, { type: 6 }, deflateSync(filter(rgba, w, h, 4, 4), { level: 9 }));
+  let best = null;
+  for (const rep of representations(rgba)) {
+    const bytes = assemble(w, h, rep, deflateSync(filter(rep.raw, w, h, channels(rep.type), 4), { level: 9 }));
+    if (best === null || bytes.length < best.length) best = bytes;
+  }
+  return best;
 }
-module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth };
+
+function representations(rgba) {
+  let opaque = true, gray = true, binary = true, key = -1;
+  let palette = new Map();
+  for (let i = 0; i < rgba.length; i += 4) {
+    const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2], a = rgba[i + 3];
+    if (r !== g || g !== b) gray = false;
+    if (a !== 255) opaque = false;
+    if (a !== 255 && a !== 0) binary = false;
+    if (a === 0) {
+      const rgb = (r << 16) | (g << 8) | b;
+      if (key === -1) key = rgb;
+      else if (key !== rgb) binary = false;
+    }
+    if (palette !== null) {
+      const color = rgba.readUInt32BE(i);
+      palette.set(color, (palette.get(color) || 0) + 1);
+      if (palette.size > 256) palette = null;
+    }
+  }
+  if (binary && !opaque) {
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (rgba[i + 3] === 255 && ((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]) === key) { binary = false; break; }
+    }
+  }
+  const reps = [{ type: 6, raw: rgba, label: 'rgba' }];
+  const n = rgba.length / 4;
+  function compact(type, label, trns) {
+    const bpp = channels(type), raw = Buffer.alloc(n * bpp);
+    for (let p = 0, i = 0; p < raw.length; i += 4) {
+      raw[p++] = rgba[i];
+      if (type === 2) { raw[p++] = rgba[i + 1]; raw[p++] = rgba[i + 2]; }
+      if (type === 4) raw[p++] = rgba[i + 3];
+    }
+    reps.push({ type, raw, trns, label });
+  }
+  if (opaque || binary) {
+    let trns;
+    if (!opaque) {
+      trns = Buffer.alloc(6);
+      trns.writeUInt16BE(key >>> 16, 0); trns.writeUInt16BE((key >>> 8) & 255, 2); trns.writeUInt16BE(key & 255, 4);
+    }
+    compact(2, trns ? 'rgb-key' : 'rgb', trns);
+  }
+  if (gray) {
+    if (opaque || binary) {
+      let trns;
+      if (!opaque) { trns = Buffer.alloc(2); trns.writeUInt16BE(key & 255); }
+      compact(0, trns ? 'gray-key' : 'gray', trns);
+    }
+    if (!opaque) compact(4, 'gray-alpha');
+  }
+  if (palette !== null) {
+    const colors = [...palette.keys()];
+    // Stable orders only. RGBA keys keep distinct colors under alpha zero.
+    const orders = [
+      ['first', colors],
+      ['frequency', colors.slice().sort((a, b) => palette.get(b) - palette.get(a) || a - b)],
+      ['rgb', colors.slice().sort((a, b) => a - b)],
+    ];
+    for (const [label, order] of orders) {
+      const lookup = new Map(order.map((c, i) => [c, i]));
+      const raw = Buffer.alloc(n), plte = Buffer.alloc(order.length * 3), alpha = Buffer.alloc(order.length, 255);
+      let lastAlpha = -1;
+      for (let j = 0; j < order.length; j++) {
+        const c = order[j];
+        plte[j * 3] = c >>> 24; plte[j * 3 + 1] = (c >>> 16) & 255; plte[j * 3 + 2] = (c >>> 8) & 255;
+        alpha[j] = c & 255;
+        if (alpha[j] !== 255) lastAlpha = j;
+      }
+      for (let i = 0; i < n; i++) raw[i] = lookup.get(rgba.readUInt32BE(i * 4));
+      reps.push({ type: 3, raw, palette: plte, trns: lastAlpha < 0 ? undefined : alpha.subarray(0, lastAlpha + 1), label: `palette-${label}` });
+    }
+  }
+  return reps;
+}
+module.exports = { decode, encode, filter, assemble, chunk, crc32, channels, paeth, representations };
